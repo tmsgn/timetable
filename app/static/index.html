@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Timetable App</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <p class="eyebrow">BDU Faculty of Computing</p>
+      <h1>Weekly Timetable</h1>
+      <p class="lede">Import one workbook, generate a clash-free week, review it, then export the PDF or Excel file.</p>
+    </div>
+    <a class="template-link" href="/api/template" download>Download blank template</a>
+  </header>
+
+  <main class="steps">
+    <section class="step" id="step-1" aria-labelledby="step-1-title">
+      <div class="step-head">
+        <span class="step-number">1</span>
+        <div>
+          <h2 id="step-1-title">Upload</h2>
+          <p>Choose or drop the completed <code>.xlsx</code> workbook.</p>
+        </div>
+      </div>
+      <div class="step-body">
+        <div class="drop-zone" id="drop-zone" tabindex="0" role="button" aria-label="Choose or drop an Excel workbook">
+          <input type="file" id="file-input" accept=".xlsx" hidden>
+          <p class="drop-title">Drop your workbook here</p>
+          <p class="drop-hint">or click to choose a file &middot; .xlsx &middot; up to 10 MB</p>
+          <p class="drop-file" id="selected-file">No file selected</p>
+        </div>
+        <p class="inline-status" id="upload-status" role="status"></p>
+      </div>
+    </section>
+
+    <section class="step locked" id="step-2" aria-labelledby="step-2-title">
+      <div class="step-head">
+        <span class="step-number">2</span>
+        <div>
+          <h2 id="step-2-title">Import result</h2>
+          <p>Check the workbook before generating.</p>
+        </div>
+      </div>
+      <p class="locked-note">Upload a workbook to see the import result.</p>
+      <div class="step-body">
+        <div id="import-success" class="notice success" hidden>
+          <p class="notice-title">Workbook imported</p>
+          <h3 id="import-title"></h3>
+          <dl class="summary-grid" id="import-summary"></dl>
+          <div id="import-warnings" class="warnings" hidden>
+            <p class="notice-title">Warnings</p>
+            <ul id="warning-list"></ul>
+          </div>
+        </div>
+        <div id="import-failure" class="notice danger" hidden>
+          <p class="notice-title">The workbook could not be imported</p>
+          <div class="table-wrap">
+            <table class="error-table">
+              <thead><tr><th>Sheet</th><th>Row</th><th>Column</th><th>Message</th></tr></thead>
+              <tbody id="error-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="step locked" id="step-3" aria-labelledby="step-3-title">
+      <div class="step-head">
+        <span class="step-number">3</span>
+        <div>
+          <h2 id="step-3-title">Generate</h2>
+          <p>Run the solver. One job can run at a time.</p>
+        </div>
+      </div>
+      <p class="locked-note">Import a valid workbook to unlock generation.</p>
+      <div class="step-body">
+        <div class="generate-controls">
+          <label for="time-limit">Time limit (seconds)</label>
+          <input type="number" id="time-limit" min="1" max="86400" step="1" value="120">
+          <button type="button" class="button primary" id="generate-btn">Generate timetable</button>
+          <button type="button" class="button secondary" id="cancel-btn" disabled>Cancel</button>
+        </div>
+        <p class="inline-status" id="generation-status" role="status">Ready to generate.</p>
+        <div class="notice danger" id="generation-diagnostics" hidden>
+          <p class="notice-title" id="generation-diagnostics-title">Solver diagnostics</p>
+          <ul id="generation-diagnostic-list"></ul>
+        </div>
+        <p class="hint">The solver stops at the time limit. A feasible timetable is still valid even when the status is FEASIBLE rather than OPTIMAL.</p>
+      </div>
+    </section>
+
+    <section class="step locked" id="step-4" aria-labelledby="step-4-title">
+      <div class="step-head">
+        <span class="step-number">4</span>
+        <div>
+          <h2 id="step-4-title">Result</h2>
+          <p>Review the grid, then download the file you need.</p>
+        </div>
+      </div>
+      <p class="locked-note">A valid generated timetable is required for this step.</p>
+      <div class="step-body">
+        <div class="result-badges">
+          <span class="badge success" id="result-badge">No clashes (0 violations)</span>
+          <span class="badge" id="result-status">Status —</span>
+          <span class="badge" id="result-runtime">Runtime —</span>
+          <span class="badge" id="result-objective">Objective —</span>
+          <span class="badge" id="result-first">First solution —</span>
+        </div>
+
+        <div class="view-controls">
+          <label for="view-kind">View</label>
+          <select id="view-kind">
+            <option value="section">Section</option>
+            <option value="teacher">Teacher</option>
+            <option value="room">Room</option>
+          </select>
+          <label for="view-item">Item</label>
+          <select id="view-item"></select>
+          <label class="check inline-check">
+            <input type="checkbox" id="ethiopian-toggle">
+            Ethiopian time labels
+          </label>
+        </div>
+
+        <div class="preview-head">
+          <h3 id="preview-title">Preview</h3>
+          <p id="preview-subtitle"></p>
+        </div>
+        <div class="preview-wrap" id="preview-container">
+          <p class="muted">Choose a section, teacher or room to preview.</p>
+        </div>
+
+        <div class="rooms-per-section" id="rooms-per-section">
+          <h3>Rooms per section</h3>
+          <p class="muted" id="rooms-per-section-summary">Distinct non-lab rooms used per section.</p>
+          <div class="table-wrap">
+            <table class="metrics-table" id="rooms-per-section-table">
+              <thead><tr><th>Section</th><th>Distinct non-lab rooms</th><th>Rooms</th><th>Home room</th></tr></thead>
+              <tbody id="rooms-per-section-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <fieldset class="export-options">
+          <legend>Include in PDF</legend>
+          <label class="check"><input type="checkbox" id="export-sections" checked> Section pages</label>
+          <label class="check"><input type="checkbox" id="export-teachers"> Teacher pages</label>
+          <label class="check"><input type="checkbox" id="export-rooms"> Room pages</label>
+        </fieldset>
+        <div class="download-actions">
+          <button type="button" class="button primary" id="download-pdf">Download PDF</button>
+          <button type="button" class="button secondary" id="download-excel">Download Excel</button>
+        </div>
+        <p class="inline-status" id="export-status" role="status"></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <p>Everything stays in this browser session on the local server. Restarting the server clears the imported workbook and result.</p>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
