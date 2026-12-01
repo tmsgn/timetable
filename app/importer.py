@@ -387,10 +387,31 @@ def _parse_settings(
     w_day_length = _weight("w_day_length", 1)
     w_home_room = _weight("w_home_room", 40)
     w_afternoon = _weight("w_afternoon", 20)
+    w_start = _weight("w_start", 8)
+
+    # Stage 12: optional hard constraint; default yes. Only yes/no are valid.
+    one_lab_per_half_day = True
+    if "one_lab_per_half_day" in values:
+        row, raw = values["one_lab_per_half_day"]
+        text = _text(raw).casefold()
+        if text == "yes":
+            one_lab_per_half_day = True
+        elif text == "no":
+            one_lab_per_half_day = False
+        else:
+            errors.append(
+                Issue(
+                    "Settings",
+                    row,
+                    "value",
+                    "'one_lab_per_half_day' must be yes or no.",
+                )
+            )
 
     return Settings(
         title, working_days, time_limit, ethiopian, band_mode,
-        w_gap, w_day_length, w_home_room, w_afternoon,
+        w_gap, w_day_length, w_home_room, w_afternoon, w_start,
+        one_lab_per_half_day,
     )
 
 
@@ -1014,6 +1035,46 @@ def _parse_sessions(
     return sessions_tuple
 
 
+def _check_lab_half_day_capacity(
+    data: ImportData,
+    errors: list[Issue],
+    warnings: list[Issue],
+) -> None:
+    """Stage 12 importer checks for one lab block per section half-day."""
+    if not getattr(data.settings, "one_lab_per_half_day", True):
+        return
+    from .rules import section_lab_block_counts, total_half_days
+
+    total = total_half_days(data)
+    working_days = len(data.settings.working_days)
+    lab_counts = section_lab_block_counts(data)
+    for section_key, count in sorted(lab_counts.items()):
+        section = data.sections.get(section_key)
+        if section is None:
+            continue
+        if count > total:
+            errors.append(
+                Issue(
+                    "Sessions",
+                    section.row,
+                    "session_type",
+                    f"Section '{section.code}' has {count} lab block(s) but only "
+                    f"{total} half-days are available ({working_days} working day(s) x 2).",
+                )
+            )
+        elif count * 100 > total * 70:
+            warnings.append(
+                Issue(
+                    "Sessions",
+                    section.row,
+                    "session_type",
+                    f"Section '{section.code}' has {count} lab block(s) of "
+                    f"{total} half-days ({count}/{total} = "
+                    f"{round(count / total * 100)}% > 70%); probably too tight.",
+                )
+            )
+
+
 def _validate_pairs(
     sessions: tuple[Session, ...],
     blocks: tuple[TimeBlock, ...],
@@ -1255,6 +1316,19 @@ def read_workbook(source: str | Path | object) -> ImportResult:
             blocks,
             errors,
         )
+
+        # Stage 12: lab-block capacity checks after sessions + pairs are known.
+        if not errors:
+            probe = ImportData(
+                settings=settings,
+                time_blocks=blocks,
+                teachers=teachers,
+                rooms=rooms,
+                sections=sections,
+                courses=courses,
+                sessions=sessions,
+            )
+            _check_lab_half_day_capacity(probe, errors, warnings)
 
         if errors:
             return ImportResult(None, tuple(errors), tuple(warnings))

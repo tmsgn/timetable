@@ -1,4 +1,4 @@
-"""Shared hard-rule helpers used by both the solver and the validator."""
+﻿"""Shared hard-rule helpers used by both the solver and the validator."""
 
 from __future__ import annotations
 
@@ -230,8 +230,13 @@ def group_day_metrics(data, placements) -> dict:
         "average_periods_per_group_day": (total_periods / count) if count else 0.0,
         "group_days_over_8_periods": over_8,
         "days_starting_after_first_band": starts_after_first,
+        # Stage 11 start-early metrics: L = teaching periods before first occupied.
+        "total_leading_empty_periods": sum(min(slots) for slots in group_days),
+        "group_days_with_L_gt_0": sum(1 for slots in group_days if min(slots) > 0),
+        "group_days_with_L_5": sum(1 for slots in group_days if min(slots) == 5),
         "average_last_period_index": avg_last,
         **afternoon_metrics(data, placements),
+        **lab_half_day_metrics(data, placements),
     }
 
 
@@ -333,3 +338,123 @@ def rooms_per_section(data, placements) -> list[dict]:
             }
         )
     return rows
+
+
+
+def is_lab_session(session: Session) -> bool:
+    """Stage 12: scheduled lab sessions (not lectures/tutorials/lec_tut)."""
+    return session.session_type.casefold() == "lab"
+
+
+def paired_lab_keys(data) -> set[str]:
+    """Normalized pair_key values that form a valid two-session lab pair."""
+    counts: dict[str, int] = defaultdict(int)
+    for session in data.sessions:
+        key = (getattr(session, "pair_key", "") or "").strip()
+        if key and is_lab_session(session):
+            counts[normalize_key(key)] += 1
+    return {key for key, count in counts.items() if count == 2}
+
+
+def lab_block_key(session: Session, paired_keys: set[str]) -> str:
+    """One lab BLOCK identity: pair_key for a pair, else unique session."""
+    key = (getattr(session, "pair_key", "") or "").strip()
+    if key and normalize_key(key) in paired_keys:
+        return f"pair:{normalize_key(key)}"
+    return f"session:{normalize_key(session.code)}"
+
+
+def section_lab_block_counts(data) -> dict[str, int]:
+    """Total lab blocks per section (pair=1; combined lab counts for each section)."""
+    paired = paired_lab_keys(data)
+    section_keys = {normalize_key(code) for code in data.sections}
+    counts: dict[str, int] = defaultdict(int)
+    seen_pairs: set[str] = set()
+    for session in data.sessions:
+        if not is_lab_session(session):
+            continue
+        key = (getattr(session, "pair_key", "") or "").strip()
+        if key and normalize_key(key) in paired:
+            pair_id = normalize_key(key)
+            if pair_id in seen_pairs:
+                continue
+            seen_pairs.add(pair_id)
+            factor = 1
+        else:
+            factor = max(1, int(session.weekly_frequency))
+        for section_code in session.section_codes:
+            section_key = normalize_key(section_code)
+            if section_key in section_keys:
+                counts[section_key] += factor
+    return dict(counts)
+
+
+def total_half_days(data) -> int:
+    """Stage 12: working days x 2 (morning before lunch, afternoon after lunch)."""
+    return max(1, len(data.settings.working_days)) * 2
+
+
+def _start_index_map(data) -> dict[int, int]:
+    return {
+        block.start: index
+        for index, block in enumerate(data.time_blocks)
+        if block.kind == "teaching"
+    }
+
+
+def lab_half_day_blocks(data, placements) -> set[tuple[str, int, int, str]]:
+    """(section_key, day, half, block_key) for every scheduled lab block."""
+    sessions = {normalize_key(session.code): session for session in data.sessions}
+    start_to_index = _start_index_map(data)
+    paired = paired_lab_keys(data)
+    section_keys = {normalize_key(code) for code in data.sections}
+    result: set[tuple[str, int, int, str]] = set()
+    for placement in placements:
+        session = sessions.get(normalize_key(placement.session_code))
+        if session is None or not is_lab_session(session):
+            continue
+        start_index = start_to_index.get(placement.start)
+        if start_index is None:
+            continue
+        half = half_of_block(data.time_blocks, start_index)
+        block_key = lab_block_key(session, paired)
+        for section_code in session.section_codes:
+            section_key = normalize_key(section_code)
+            if section_key in section_keys:
+                result.add((section_key, placement.day, half, block_key))
+    return result
+
+
+def lab_half_day_metrics(data, placements) -> dict[str, int]:
+    """Stage 12 metrics for section half-days containing lab blocks."""
+    grouped: dict[tuple[str, int, int], set[str]] = defaultdict(set)
+    for section_key, day, half, block_key in lab_half_day_blocks(data, placements):
+        grouped[(section_key, day, half)].add(block_key)
+    return {
+        "section_half_days_with_multiple_lab_blocks": sum(
+            1 for keys in grouped.values() if len(keys) > 1
+        ),
+        "section_half_days_with_lab_block": len(grouped),
+    }
+
+
+def lab_mix_details(data, placements) -> list[dict[str, object]]:
+    """Section half-days with more than one lab block."""
+    grouped: dict[tuple[str, int, int], set[str]] = defaultdict(set)
+    for section_key, day, half, block_key in lab_half_day_blocks(data, placements):
+        grouped[(section_key, day, half)].add(block_key)
+    details: list[dict[str, object]] = []
+    for (section_key, day, half), keys in sorted(grouped.items()):
+        if len(keys) <= 1:
+            continue
+        section = data.sections.get(section_key)
+        details.append({
+            "section": section.code if section else section_key,
+            "day": day,
+            "day_name": day_name(day),
+            "half_day": "afternoon" if half >= 1 else "morning",
+            "lab_blocks": len(keys),
+            "block_keys": sorted(keys),
+        })
+    return details
+

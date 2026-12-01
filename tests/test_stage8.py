@@ -18,7 +18,7 @@ from app.rules import group_day_metrics, rooms_per_section
 from app.solver import SolveOptions, solve
 from app.validator import KINDS, validate
 
-from test_solver_validator import tiny_data, valid_placements
+from test_solver_validator import edit, tiny_data, valid_placements
 
 
 # --------------------------------------------------------------------------- helpers
@@ -519,7 +519,8 @@ def test_stacked_entries_separated():
     from app.export import section_cell_lines
 
     data = tiny_data()
-    placements = valid_placements()
+    # This layout test targets stacked entries; put G1/G2 together in one cell.
+    placements = edit(valid_placements(), "A-LAB-G2", start=8 * 60, end=10 * 60)
     section = data.sections[normalize_key("SE-3A")]
     grid = build_day_grid(
         data, "SE-3A", placements, kind="section", header_section="SE-3A",

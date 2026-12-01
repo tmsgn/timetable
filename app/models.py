@@ -35,6 +35,10 @@ class Settings:
     w_day_length: int = 1
     w_home_room: int = 40
     w_afternoon: int = 20
+    # Stage 11 soft morning/start-early weight (optimisation phase only)
+    w_start: int = 8
+    # Stage 12: at most one lab block per section per half-day (hard, both phases)
+    one_lab_per_half_day: bool = True
 
 
 @dataclass(frozen=True)

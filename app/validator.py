@@ -31,6 +31,7 @@ KINDS = (
     "unknown_session",
     "band",
     "pair",
+    "lab_mix",
 )
 
 
@@ -362,6 +363,7 @@ def validate(data: ImportData, placements: tuple[Placement, ...]) -> ValidationR
     report_overlaps("group_clash", group_slots, group_names)
 
     _check_pairs(data, valid, add)
+    _check_lab_mix(data, valid, add)
     return ValidationReport(tuple(violations))
 
 
@@ -404,3 +406,24 @@ def _check_pairs(data: ImportData, valid: list[tuple[Placement, object]], add) -
                 "pair",
                 f"Pair {label}: different rooms ({place_a.room_code} vs {place_b.room_code}).",
             )
+
+
+def _check_lab_mix(data: ImportData, valid: list[tuple[Placement, object]], add) -> None:
+    """Stage 12 `lab_mix`: >1 lab block in a section/day/half-day."""
+    if not getattr(data.settings, "one_lab_per_half_day", True):
+        return
+    from .rules import lab_mix_details
+
+    placements = [placement for placement, _session in valid]
+    for detail in lab_mix_details(data, placements):
+        add(
+            "lab_mix",
+            "Section %r on %s %s has %d lab blocks in one half-day; "
+            "at most one lab block per section half-day is allowed."
+            % (
+                detail["section"],
+                detail["day_name"],
+                detail["half_day"],
+                detail["lab_blocks"],
+            ),
+        )

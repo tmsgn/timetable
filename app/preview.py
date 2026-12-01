@@ -196,20 +196,32 @@ def _resource_payload(
 
 
 def _preview_band_heights(data, grid, n_body_rows: int) -> list[float]:
-    """Stage 9 shared variable band heights for web preview (relative units)."""
-    from .layout import assign_band_heights, row_groups
+    """Stage 9.1 shared variable band heights for web preview (points).
+
+    Same ``ROW_FLOOR_PT`` and ``distribute_band_heights`` as PDF/Excel.  The
+    preview has no fixed page height, so the available height is the sum of the
+    content/floor minimums; every period row keeps the time-label floor.
+    """
+    from .layout import (
+        ROW_FLOOR_PT,
+        band_minimum_heights,
+        distribute_band_heights,
+        row_groups,
+    )
 
     groups = row_groups(data)
     lunch_groups = {gi for gi, (kind, _g) in enumerate(groups) if kind == "lunch"}
     n = len(groups)
+    row_counts = [
+        0 if gi in lunch_groups else len(members) for gi, (_kind, members) in enumerate(groups)
+    ]
     block_to_group = {}
     for gi, (_kind, members) in enumerate(groups):
         for member in members:
             block_to_group[member] = gi
-    header_rows = 2
-    empty_min = 1.2
-    need = [empty_min] * n
+    need = [0.0] * n
     content_flag = [False] * n
+    line_height = _preview_page_font(data, grid) * 1.2
     for cell in grid.cells:
         spanned = []
         for block in range(cell.start_block, max(cell.start_block + 1, cell.end_block)):
@@ -217,19 +229,33 @@ def _preview_band_heights(data, grid, n_body_rows: int) -> list[float]:
             if gi is not None and gi not in lunch_groups:
                 spanned.append(gi)
         spanned = sorted(set(spanned))
-        lines = sum(len(e.lines) + 1 for e in cell.entries)
-        req = max(1.2, 1.0 + lines * 0.9)
+        if not spanned:
+            continue
+        lines = sum(len(entry.lines) for entry in cell.entries)
+        lines += max(0, len(cell.entries) - 1)  # stacked-entry separator
+        req = max(ROW_FLOOR_PT, lines * line_height + 4.0)
+        share = req / len(spanned)
         for gi in spanned:
             content_flag[gi] = True
-            need[gi] = max(need[gi], req / len(spanned))
-    available = max(10.0, n * empty_min * 2)
-    heights = assign_band_heights(need, content_flag, lunch_groups, available, empty_min)
-    out = [1.0] * n_body_rows
+            need[gi] = max(need[gi], share)
+    minimum = band_minimum_heights(need, row_counts, lunch_groups, ROW_FLOOR_PT)
+    available_teaching = sum(
+        minimum[gi] for gi in range(n) if gi not in lunch_groups
+    )
+    heights = distribute_band_heights(
+        need,
+        content_flag,
+        row_counts,
+        lunch_groups,
+        available_teaching,
+        ROW_FLOOR_PT,
+    )
+    out = [ROW_FLOOR_PT] * n_body_rows
     for gi, (kind, members) in enumerate(groups):
-        h = 1.0 if kind == "lunch" else heights[gi]
+        h = 22.0 if kind == "lunch" else max(ROW_FLOOR_PT * len(members), heights[gi])
         for member in members:
             if member < len(out):
-                out[member] = round(h / len(members), 3)
+                out[member] = round(h / len(members), 2)
     return out
 
 

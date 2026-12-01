@@ -23,7 +23,9 @@ from .rules import (
     day_name,
     group_capacity,
     half_of_block,
+    lab_block_key,
     occupied_group_keys,
+    paired_lab_keys,
     pair_key,
     room_fits,
     teacher_allows,
@@ -41,6 +43,7 @@ GAP_WEIGHT = 10
 W_HOME = 40
 W_DAY_LENGTH = 1
 W_AFTERNOON = 20
+W_START = 8
 
 
 @dataclass(frozen=True)
@@ -226,7 +229,28 @@ def _preflight(data: ImportData) -> list[str]:
                 f"Group '{group}' needs {periods} periods this week but only "
                 f"{capacity} teaching periods exist."
             )
+    diagnostics.extend(_lab_capacity_diagnostics(data))
     return diagnostics
+
+
+def _lab_capacity_diagnostics(data: ImportData) -> list[str]:
+    """Stage 12 preflight for one_lab_per_half_day."""
+    if not getattr(data.settings, "one_lab_per_half_day", True):
+        return []
+    from .rules import section_lab_block_counts, total_half_days
+
+    notes: list[str] = []
+    total = total_half_days(data)
+    for section_key, count in sorted(section_lab_block_counts(data).items()):
+        section = data.sections.get(section_key)
+        if section is None or count <= total:
+            continue
+        notes.append(
+            f"Section '{section.code}' has {count} lab blocks but only "
+            f"{total} half-days are available ({len(data.settings.working_days)} "
+            "working day(s) x 2); one_lab_per_half_day cannot be satisfied."
+        )
+    return notes
 
 
 def _teacher_allows(
@@ -362,6 +386,7 @@ def _build_hard_model(
             model.Add(sum(terms) <= teacher.max_minutes_per_week)
 
     _add_pair_constraints(model, data, tasks, variables)
+    _add_lab_mix_constraints(model, data, tasks, variables)
     return model, variables
 
 
@@ -411,6 +436,51 @@ def _add_pair_constraints(
                     model.Add(var_a + var_b <= 1)
 
 
+def _add_lab_mix_constraints(
+    model: cp_model.CpModel,
+    data: ImportData,
+    tasks: list[_Task],
+    variables: list[list[tuple[_Choice, cp_model.IntVar]]],
+) -> None:
+    """Stage 12 HARD: at most one lab BLOCK per section per day per half-day.
+
+    A lab pair (both G1/G2 sessions) is ONE block. A combined lab counts once
+    for each section it covers. Lectures, tutorials and lec_tut are ignored.
+    Added to the hard model before BOTH feasibility and optimization phases.
+    """
+    if not getattr(data.settings, "one_lab_per_half_day", True):
+        return
+    blocks = data.time_blocks
+    paired = paired_lab_keys(data)
+    section_keys = {normalize_key(code) for code in data.sections}
+    # (section, day, half, block_key) -> choice variables contributing to block
+    block_vars: dict[tuple[str, int, int, str], list[cp_model.IntVar]] = defaultdict(list)
+    for task, entries in zip(tasks, variables, strict=True):
+        session = task.session
+        if session.session_type.casefold() != "lab":
+            continue
+        block_key = lab_block_key(session, paired)
+        section_codes = [normalize_key(code) for code in session.section_codes]
+        for choice, variable in entries:
+            half = half_of_block(blocks, choice.start_index)
+            for section_key in section_codes:
+                if section_key not in section_keys:
+                    continue
+                block_vars[(section_key, choice.day, half, block_key)].append(variable)
+    # section/day/half -> list of block-active flags
+    by_slot: dict[tuple[str, int, int], list[cp_model.IntVar]] = defaultdict(list)
+    for slot, flags in block_vars.items():
+        section_key, day, half, _block_key = slot
+        block_flag = model.NewBoolVar(
+            f"labblock_{section_key}_{day}_{half}_{len(by_slot)}"
+        )
+        model.AddMaxEquality(block_flag, flags)
+        by_slot[(section_key, day, half)].append(block_flag)
+    for slot_flags in by_slot.values():
+        if len(slot_flags) > 1:
+            model.AddAtMostOne(slot_flags)
+
+
 def _add_objective(
     model: cp_model.CpModel,
     data: ImportData,
@@ -423,6 +493,7 @@ def _add_objective(
     w_gap = getattr(data.settings, "w_gap", GAP_WEIGHT)
     w_day_length = getattr(data.settings, "w_day_length", W_DAY_LENGTH)
     w_afternoon = getattr(data.settings, "w_afternoon", W_AFTERNOON)
+    w_start = getattr(data.settings, "w_start", W_START)
     teaching = [block for block in data.time_blocks if block.kind == "teaching"]
     position_by_block = {
         index: position
@@ -483,6 +554,14 @@ def _add_objective(
         model.Add(gap == 0).OnlyEnforceIf(present.Not())
         model.Add(gap == last - first + 1 - sum(occupied)).OnlyEnforceIf(present)
         terms.append(w_gap * gap)
+        # Stage 11 SOFT start-early: penalty w_start * L, where L = number of
+        # teaching periods in this day before the group's first occupied period
+        # (lunch not counted; afternoon-only days have L=5; empty days no cost).
+        if w_start > 0:
+            leading = model.NewIntVar(0, len(teaching), f"gleading_{group}_{day}")
+            model.Add(leading == 0).OnlyEnforceIf(present.Not())
+            model.Add(leading == first).OnlyEnforceIf(present)
+            terms.append(w_start * leading)
         # Stage 8: small penalty for every period a group's day ends late
         # (day length); a day present ends at `last`, 0-based teaching index.
         late = model.NewIntVar(0, len(teaching), f"glate_{group}_{day}")

@@ -415,37 +415,81 @@ def row_groups(data: ImportData) -> list[tuple[str, list[int]]]:
     return groups
 
 
-def assign_band_heights(
+# Stage 9.1: hard floor for EVERY period row so the fixed 9 pt time label can
+# never overlap the next row or hang below the table.  9 pt x 1.2 line height +
+# 2 x cell padding is about 16 pt.
+TIME_LABEL_FONT_PT = 9.0
+TIME_LABEL_LINE_HEIGHT = 1.2
+ROW_CELL_PADDING_PT = 2.5
+ROW_FLOOR_PT = TIME_LABEL_FONT_PT * TIME_LABEL_LINE_HEIGHT + 2 * ROW_CELL_PADDING_PT
+MAX_ROW_FACTOR = 3.0  # a row may grow to ~3x its content-based height, no more
+
+
+def band_minimum_heights(
+    need: list[float],
+    row_counts: list[int],
+    lunch_groups: set[int],
+    row_floor: float = ROW_FLOOR_PT,
+) -> list[float]:
+    """Stage 9.1: minimum height of every band: content need or rows x floor."""
+    out: list[float] = []
+    for gi, count in enumerate(row_counts):
+        if gi in lunch_groups:
+            out.append(0.0)
+        else:
+            out.append(max(float(need[gi]), max(0, count) * row_floor))
+    return out
+
+
+def distribute_band_heights(
     need: list[float],
     content_flag: list[bool],
+    row_counts: list[int],
     lunch_groups: set[int],
     available_teaching: float,
-    empty_min: float,
+    row_floor: float = ROW_FLOOR_PT,
 ) -> list[float]:
-    """Stage 9 shared: per-band minimum + proportional leftover to content bands."""
+    """Stage 9.1 shared: hard row floor + proportional leftover, with caps.
+
+    Every teaching band starts at ``max(content need, n rows x row_floor)``.
+    The leftover page height is then distributed among ALL teaching bands in
+    proportion to their number of period rows (so a 3-period band is taller
+    than a 2-period band).  Each row is capped at ~3x its content-based height,
+    and an empty band never becomes taller than the tallest content band (the
+    row floor always wins).  Any height left over after the caps stays as white
+    space below the table: this function never returns more than is needed to
+    fill ``available_teaching`` beyond the floors/content.
+    """
     n = len(need)
-    out = list(need)
-    for gi in range(n):
-        if gi in lunch_groups:
-            out[gi] = 0.0
-        elif not content_flag[gi]:
-            out[gi] = empty_min
-    teaching_total = sum(out[gi] for gi in range(n) if gi not in lunch_groups)
-    leftover = available_teaching - teaching_total
-    if leftover > 0:
-        content_total = sum(
-            out[gi] for gi in range(n) if content_flag[gi] and gi not in lunch_groups
-        )
-        if content_total > 0:
-            for gi in range(n):
-                if content_flag[gi] and gi not in lunch_groups:
-                    out[gi] += leftover * out[gi] / content_total
-        else:
-            teaching = [gi for gi in range(n) if gi not in lunch_groups]
-            if teaching:
-                for gi in teaching:
-                    out[gi] += leftover / len(teaching)
-    return out
+    minimum = band_minimum_heights(need, row_counts, lunch_groups, row_floor)
+    heights = list(minimum)
+    teaching = [gi for gi in range(n) if gi not in lunch_groups]
+    base = sum(minimum[gi] for gi in teaching)
+    leftover = available_teaching - base
+    if leftover > 0 and teaching:
+        total_rows = sum(row_counts[gi] for gi in teaching)
+        if total_rows > 0:
+            for gi in teaching:
+                heights[gi] += leftover * row_counts[gi] / total_rows
+        # cap one row at ~3x the content-based row height
+        for gi in teaching:
+            count = row_counts[gi]
+            if count <= 0:
+                continue
+            content_row = max(row_floor, float(need[gi]) / count)
+            cap = count * MAX_ROW_FACTOR * content_row
+            if heights[gi] > cap:
+                heights[gi] = cap
+        # empty bands are never taller than the tallest content band
+        content_bands = [gi for gi in teaching if content_flag[gi]]
+        if content_bands:
+            tallest = max(heights[gi] for gi in content_bands)
+            for gi in teaching:
+                if content_flag[gi]:
+                    continue
+                floor_height = max(0, row_counts[gi]) * row_floor
+                heights[gi] = max(floor_height, min(heights[gi], tallest))
+    return heights
 
 
 def grid_to_matrix(grid: DayGrid, *, header_rows: int = 2) -> tuple[list, list]:

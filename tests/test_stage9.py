@@ -62,6 +62,16 @@ def test_crowded_band_plus_empty_bands_uses_font_above_6_and_fixed_headers():
         page = doc[1]
         sizes = {}
         bold = {}
+        session_sizes = set()
+        # table outer border from the thick (0.8 pt) box lines
+        xs: list[float] = []
+        ys: list[float] = []
+        for drawing in page.get_drawings():
+            if float(drawing.get("width") or 0) >= 0.7:
+                rect = drawing["rect"]
+                xs += [rect.x0, rect.x1]
+                ys += [rect.y0, rect.y1]
+        table = pymupdf.Rect(min(xs), min(ys), max(xs), max(ys))
         for block in page.get_text("dict")["blocks"]:
             for line in block.get("lines", []):
                 for span in line.get("spans", []):
@@ -72,9 +82,12 @@ def test_crowded_band_plus_empty_bands_uses_font_above_6_and_fixed_headers():
                     sizes[round(span["size"], 1)] += 1
                     bold.setdefault(span["font"], 0)
                     bold[span["font"]] += 1
+                    rect = pymupdf.Rect(span["bbox"])
+                    # session body only: skip the fixed headers, Time column
+                    if rect.x0 > table.x0 + 58.5 and rect.y0 > table.y0 + 43.5:
+                        session_sizes.add(round(span["size"], 1))
         # session cell font larger than 6 on a page with one crowded band + empties
-        cell_sizes = [s for s in sizes if s not in (14.0, 11.0, 10.0, 9.0, 7.0, 13.0)]
-        assert any(s > 6.0 for s in cell_sizes), sizes
+        assert any(size > 6.0 for size in session_sizes), (sizes, session_sizes)
         # fixed headers keep fixed sizes + bold
         assert 14.0 in sizes  # title
         assert 11.0 in sizes  # section name row

@@ -31,7 +31,10 @@ from reportlab.platypus import (
 
 from .importer import format_minutes, normalize_key
 from .layout import (
+    ROW_FLOOR_PT,
+    band_minimum_heights,
     build_resource_spans,
+    distribute_band_heights,
     ethiopian_range,
 )
 from .models import ImportData, Placement, Section, Session
@@ -371,7 +374,6 @@ PAGE_FONT_MAX = 11.0  # Stage 9: largest font tried is 11 pt (down to 6 pt)
 PAGE_FONT_MIN = 6.0
 CELL_PADDING = 4.0
 ENTRY_GAP_PT = 4.0  # ~4 pt between stacked entries
-MIN_EMPTY_ROWS = 1.2  # empty bands get only a small minimum height (~1.2 lines)
 # Stage 9 fixed header sizes (do NOT shrink with table text)
 TITLE_FONT = 14.0
 SECTION_FONT = 11.0
@@ -506,32 +508,35 @@ def _page_layout(
     data: ImportData,
     grid,
     session_cells: list[_Cell],
-    available: float,
+    available_teaching: float,
     header_height: float,
     lunch_height: float,
     header_rows: int,
     n_rows: int,
 ):
-    """Stage 9: choose ONE page font size + VARIABLE per-band heights.
+    """Stage 9/9.1: choose ONE page font size + VARIABLE per-band heights.
 
     At a trial font size, compute the height every band needs (all lines of all
     stacked entries, wrapping, bold course, ~4 pt gap; cells spanning bands
-    split their need across spanned bands). Largest size 11..6 pt whose summed
-    needs + fixed lunch fit ``available``. Leftover height is distributed
-    proportionally to bands that have content; empty bands get a small minimum
-    (~1.2 lines); rows of one band share the band height equally.
+    split their need across spanned bands).  Every period row also has a hard
+    floor (``ROW_FLOOR_PT``) so the fixed 9 pt time label always fits.  The
+    largest size 11..6 pt whose sum of band heights (floors included) fits the
+    page is chosen.  Leftover height is then shared by ALL teaching bands in
+    proportion to their period count, with the row/empty-band caps from
+    ``distribute_band_heights``; rows of one band share the band height
+    equally.
     """
     groups = _row_groups(data)
     n_groups = len(groups)
-    n_teaching_groups = sum(1 for kind, _g in groups if kind == "teach")
-    # which group a body row belongs to; map block index -> group id
     block_to_group: dict[int, int] = {}
     for gi, (_kind, members) in enumerate(groups):
         for member in members:
             block_to_group[member] = gi
     lunch_groups = {gi for gi, (kind, _g) in enumerate(groups) if kind == "lunch"}
+    row_counts = [
+        0 if gi in lunch_groups else len(members) for gi, (_kind, members) in enumerate(groups)
+    ]
 
-    # session cells -> (spanned teaching group ids, need-lines-at-size computed later)
     def cell_groups(cell: _Cell) -> list[int]:
         ids = []
         for block in range(cell.start_block, max(cell.start_block + 1, cell.end_block)):
@@ -540,18 +545,9 @@ def _page_layout(
                 ids.append(gi)
         return sorted(set(ids))
 
-    page_size = PAGE_FONT_MIN
-    chosen_row_heights: list[float] | None = None
-    size = PAGE_FONT_MAX
-    while size >= PAGE_FONT_MIN - 1e-9:
-        leading = size * 1.15
-        empty_min = leading * MIN_EMPTY_ROWS
-        # per-group minimum
-        need = [empty_min] * n_groups
+    def content_needs(size: float) -> tuple[list[float], list[bool]]:
+        need = [0.0] * n_groups
         content_flag = [False] * n_groups
-        for gi in lunch_groups:
-            need[gi] = 0.0  # lunch handled separately below
-        # cell needs at this size; split across spanned teaching groups
         for cell in session_cells:
             req = _cell_need(cell.lines, size, cell.width, session_cell=True)
             spanned = cell_groups(cell)
@@ -561,22 +557,37 @@ def _page_layout(
             for gi in spanned:
                 content_flag[gi] = True
                 need[gi] = max(need[gi], share)
-        teaching_total = sum(need[gi] for gi in range(n_groups) if gi not in lunch_groups)
-        lunch_total = len(lunch_groups) * lunch_height
-        if teaching_total + lunch_total <= available + 0.1 or size <= PAGE_FONT_MIN + 1e-9:
+        return need, content_flag
+
+    page_size = PAGE_FONT_MIN
+    chosen_row_heights: list[float] | None = None
+    size = PAGE_FONT_MAX
+    while size >= PAGE_FONT_MIN - 1e-9:
+        need, content_flag = content_needs(size)
+        minimum = band_minimum_heights(need, row_counts, lunch_groups, ROW_FLOOR_PT)
+        teaching_total = sum(minimum[gi] for gi in range(n_groups) if gi not in lunch_groups)
+        if teaching_total <= available_teaching + 0.1 or size <= PAGE_FONT_MIN + 1e-9:
             page_size = size
-            chosen_row_heights = _assign_band_heights(
-                need, content_flag, lunch_groups, available - lunch_total, empty_min,
+            chosen_row_heights = distribute_band_heights(
+                need,
+                content_flag,
+                row_counts,
+                lunch_groups,
+                available_teaching,
+                ROW_FLOOR_PT,
             )
             break
         size -= PAGE_FONT_STEP
 
-    if chosen_row_heights is None:  # fallback at min size
-        leading = PAGE_FONT_MIN * 1.15
-        empty_min = leading * MIN_EMPTY_ROWS
-        need = [empty_min] * n_groups
-        chosen_row_heights = _assign_band_heights(
-            need, [False] * n_groups, lunch_groups, available - len(lunch_groups) * lunch_height, empty_min,
+    if chosen_row_heights is None:  # defensive fallback at the minimum size
+        need, content_flag = content_needs(PAGE_FONT_MIN)
+        chosen_row_heights = distribute_band_heights(
+            need,
+            content_flag,
+            row_counts,
+            lunch_groups,
+            available_teaching,
+            ROW_FLOOR_PT,
         )
 
     # per-band group -> row_heights per body row; lunch fixed
@@ -589,12 +600,6 @@ def _page_layout(
                 body_heights[member] = share
     row_heights = [header_height, header_height, *body_heights][:n_rows]
     return page_size, row_heights
-
-
-def _assign_band_heights(need, content_flag, lunch_groups, available_teaching, empty_min):
-    from .layout import assign_band_heights
-
-    return assign_band_heights(need, content_flag, lunch_groups, available_teaching, empty_min)
 
 
 def _collect_render_cells(
@@ -1085,20 +1090,33 @@ def _section_sheet(
 
 
 def _apply_excel_band_heights(ws, data: ImportData, grid, title_rows: int, n_matrix: int) -> None:
-    """Stage 9 shared variable band heights for the Excel timetable."""
-    from .layout import assign_band_heights, row_groups
+    """Stage 9.1 shared variable band heights for the Excel timetable.
+
+    Uses the same ``ROW_FLOOR_PT`` and ``distribute_band_heights`` as the PDF.
+    Excel has no fixed page height, so the available height is exactly the sum
+    of the content/floor minimums: rows are never padded into giant rows and
+    every row keeps the time-label floor.
+    """
+    from .layout import (
+        ROW_FLOOR_PT,
+        band_minimum_heights,
+        distribute_band_heights,
+        row_groups,
+    )
 
     groups = row_groups(data)
     lunch_groups = {gi for gi, (kind, _g) in enumerate(groups) if kind == "lunch"}
     n = len(groups)
-    empty_min = 12.0 * MIN_EMPTY_ROWS
-    need = [empty_min] * n
-    content_flag = [False] * n
+    row_counts = [
+        0 if gi in lunch_groups else len(members) for gi, (_kind, members) in enumerate(groups)
+    ]
     block_to_group = {}
     for gi, (_kind, members) in enumerate(groups):
         for member in members:
             block_to_group[member] = gi
     header_rows = 2
+    need = [0.0] * n
+    content_flag = [False] * n
     # count lines per band from session cells
     for cell in grid.cells:
         r = header_rows + cell.start_block
@@ -1116,17 +1134,26 @@ def _apply_excel_band_heights(ws, data: ImportData, grid, title_rows: int, n_mat
         spanned = sorted(set(spanned))
         if not spanned:
             continue
-        req = max(14.0, lines * 12.0)
+        req = max(12.0, lines * 12.0)
         share = req / len(spanned)
         for gi in spanned:
             content_flag[gi] = True
             need[gi] = max(need[gi], share)
-    # Excel has no fixed page; use a generous available height
-    available_teaching = max(200.0, n * empty_min * 2)
-    heights = assign_band_heights(need, content_flag, lunch_groups, available_teaching, empty_min)
+    minimum = band_minimum_heights(need, row_counts, lunch_groups, ROW_FLOOR_PT)
+    available_teaching = sum(
+        minimum[gi] for gi in range(n) if gi not in lunch_groups
+    )
+    heights = distribute_band_heights(
+        need,
+        content_flag,
+        row_counts,
+        lunch_groups,
+        available_teaching,
+        ROW_FLOOR_PT,
+    )
     body_start = title_rows + header_rows + 1  # 1-based excel row of first body row
     for gi, (kind, members) in enumerate(groups):
-        h = 18.0 if kind == "lunch" else max(empty_min, heights[gi])
+        h = 22.0 if kind == "lunch" else max(ROW_FLOOR_PT * len(members), heights[gi])
         share = h / len(members)
         for member in members:
             ws.row_dimensions[body_start + member].height = share

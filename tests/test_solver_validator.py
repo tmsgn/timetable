@@ -71,11 +71,11 @@ def tiny_data() -> ImportData:
 
 
 def valid_placements() -> tuple[Placement, ...]:
-    """A hand-built valid week: G1 and G2 labs run together on Tuesday."""
+    """A hand-built valid week; Stage 12 has at most one lab block per half-day."""
     return (
         Placement("A-LEC", 0, 1, 8 * 60, 10 * 60, "R1"),
         Placement("A-LAB-G1", 0, 2, 8 * 60, 10 * 60, "R2"),
-        Placement("A-LAB-G2", 0, 2, 8 * 60, 10 * 60, "R3"),
+        Placement("A-LAB-G2", 0, 2, 12 * 60, 14 * 60, "R3"),
         Placement("B-LEC", 0, 3, 8 * 60, 10 * 60, "R1"),
         Placement("C-TUT", 0, 1, 12 * 60, 13 * 60, "R2"),
         Placement("B-TUT", 0, 1, 13 * 60, 14 * 60, "R1"),
@@ -136,8 +136,9 @@ def test_tiny_case_solves_and_validator_reports_zero(solved):
 
 
 def test_g1_and_g2_labs_at_the_same_time_are_accepted():
-    data = tiny_data()
-    placements = valid_placements()
+    base = tiny_data()
+    data = replace(base, settings=replace(base.settings, one_lab_per_half_day=False))
+    placements = edit(valid_placements(), "A-LAB-G2", start=8 * 60, end=10 * 60)
     report = validate(data, placements)
 
     assert report.ok, report.as_dict()

@@ -645,7 +645,7 @@ function renderPreview(payload) {
   for (let rowIndex = 0; rowIndex < bodyRows.length; rowIndex++) {
     const row = bodyRows[rowIndex];
     const tr = document.createElement("tr");
-    if (rowHeights[rowIndex]) tr.style.height = `${Number(rowHeights[rowIndex])}em`;
+    if (rowHeights[rowIndex]) tr.style.height = `${Number(rowHeights[rowIndex])}pt`;
     for (const cell of row) {
       if (cell.type === "time") {
         const time = document.createElement("th");
@@ -676,7 +676,7 @@ function renderPreview(payload) {
   // rowHeights indexed over body rows; re-apply heights on trs
   const trs = tbody.querySelectorAll("tr");
   for (let i = 0; i < trs.length; i++) {
-    if (rowHeights[i]) trs[i].style.height = `${Number(rowHeights[i])}em`;
+    if (rowHeights[i]) trs[i].style.height = `${Number(rowHeights[i])}pt`;
   }
   table.appendChild(tbody);
   previewContainer.appendChild(table);
@@ -730,6 +730,10 @@ function showGroupDayMetrics(m) {
     `average afternoon periods per group-day: ${Number(m.average_afternoon_periods_per_group_day ?? 0).toFixed(3)}`,
     `group-days over 8 periods: ${m.group_days_over_8_periods ?? 0}`,
     `days starting after the first band: ${m.days_starting_after_first_band ?? 0}`,
+    `total leading empty periods (sum L): ${m.total_leading_empty_periods ?? 0}`,
+    `group-days with L = 5: ${m.group_days_with_L_5 ?? 0}`,
+    `section half-days with more than one lab block: ${m.section_half_days_with_multiple_lab_blocks ?? 0}`,
+    `section half-days that contain a lab block: ${m.section_half_days_with_lab_block ?? 0}`,
     `average periods per group-day: ${Number(m.average_periods_per_group_day ?? 0).toFixed(3)}`,
     `average last-period index per group-day: ${Number(m.average_last_period_index ?? 0).toFixed(3)}`,
   ];

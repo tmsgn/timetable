@@ -393,6 +393,12 @@ def test_group_weekly_periods_warning(book):
             "GPU",
         ],
     )
+    # Stage 12: isolate the existing group-weekly warning from lab-block checks.
+    settings_ws = workbook["Settings"]
+    for row in settings_ws.iter_rows(min_col=1, max_col=2):
+        if str(row[0].value or "").strip().casefold() == "one_lab_per_half_day":
+            row[1].value = "no"
+            break
     workbook.save(book)
 
     result = read(book)

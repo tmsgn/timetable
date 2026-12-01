@@ -157,12 +157,13 @@ def main() -> None:
     thread.start()
     # Stage 9: optional objective-weight overrides (e.g. --w-afternoon 0)
     data = _override_weight(data, sys.argv, "--w-afternoon", "w_afternoon")
+    data = _override_weight(data, sys.argv, "--w-start", "w_start")
     data = _override_weight(data, sys.argv, "--w-gap", "w_gap")
     data = _override_weight(data, sys.argv, "--w-day-length", "w_day_length")
     data = _override_weight(data, sys.argv, "--w-home-room", "w_home_room")
     limit = _time_limit(sys.argv, data.settings.solver_time_limit_seconds)
     print(f"Solving with time limit {limit}s and all available workers...")
-    print(f"weights: w_gap={data.settings.w_gap} w_day_length={data.settings.w_day_length} w_home_room={data.settings.w_home_room} w_afternoon={data.settings.w_afternoon}")
+    print(f"weights: w_gap={data.settings.w_gap} w_day_length={data.settings.w_day_length} w_home_room={data.settings.w_home_room} w_afternoon={data.settings.w_afternoon} w_start={data.settings.w_start}")
     result = solve(data, SolveOptions(time_limit_seconds=limit or data.settings.solver_time_limit_seconds))
     stop_heartbeat.set()
 
@@ -250,11 +251,16 @@ def main() -> None:
         print(f"  average periods per group-day: {group_days['average_periods_per_group_day']:.3f}")
         print(f"  group-days with more than 8 periods: {group_days['group_days_over_8_periods']}")
         print(f"  days where a group starts after the first band: {group_days['days_starting_after_first_band']}")
+        print(f"  total leading empty periods (sum L): {group_days['total_leading_empty_periods']}")
+        print(f"  group-days with L = 5: {group_days['group_days_with_L_5']}")
         print(f"  average last-period index per group-day: {group_days['average_last_period_index']:.3f}")
         # Stage 9 morning-preference metrics
         print(f"  group-days with 2+ non-lab afternoon sessions: {group_days.get('group_days_with_2plus_afternoon_nonlab', 0)}")
         print(f"  group-days with exactly 1 non-lab afternoon session: {group_days.get('group_days_with_exactly_1_afternoon_nonlab', 0)}")
         print(f"  average afternoon periods per group-day: {group_days.get('average_afternoon_periods_per_group_day', 0.0):.3f}")
+        # Stage 12 lab-block metrics
+        print(f"  section half-days with more than one lab block: {group_days.get('section_half_days_with_multiple_lab_blocks', 0)}")
+        print(f"  section half-days that contain a lab block: {group_days.get('section_half_days_with_lab_block', 0)}")
         unavoidable = group_days.get('groups_with_2plus_afternoon') or []
         print(f"  groups still with 2+ afternoon non-lab (weekly periods listed): {len(unavoidable)}")
         for item in unavoidable:
